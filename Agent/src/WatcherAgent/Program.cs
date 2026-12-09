@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -80,6 +81,8 @@ internal static class Program
             if (string.IsNullOrWhiteSpace(cfg.spool_dir))
                 throw new InvalidOperationException("spool_dir is required.");
             cfg.ValidateCollector();
+            using var endyClientCertificate = cfg.LoadEndyClientCertificate();
+            cfg.EndyClientCertificate = endyClientCertificate;
             Directory.CreateDirectory(cfg.spool_dir);
             // Hold this for the process lifetime: the task and a manual launch must
             // never run competing uploaders against the same spool.
@@ -409,14 +412,19 @@ internal static class Program
             await tcp.ConnectAsync(cfg.collector_host, cfg.collector_port, connectTimeout.Token);
         }
         using var network = tcp.GetStream();
-        bool useEndyTls = cfg.endy_tls || cfg.endy_token.Length != 0;
+        bool useEndyTls = cfg.endy_tls || cfg.endy_token.Length != 0 || cfg.EndyClientCertificate is not null;
         using var tls = useEndyTls ? new SslStream(network, leaveInnerStreamOpen: true) : null;
         if (tls is not null)
         {
             using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(8));
             await tls.AuthenticateAsClientAsync(
-                new SslClientAuthenticationOptions { TargetHost = cfg.collector_host }, handshakeTimeout.Token);
+                new SslClientAuthenticationOptions
+                {
+                    TargetHost = cfg.collector_host,
+                    ClientCertificates = cfg.EndyClientCertificate is null
+                        ? null : new X509CertificateCollection { cfg.EndyClientCertificate }
+                }, handshakeTimeout.Token);
         }
         Stream transport = tls is null ? network : tls;
         using var reader = new StreamReader(transport, Encoding.ASCII, false, 1024, leaveOpen: true);
