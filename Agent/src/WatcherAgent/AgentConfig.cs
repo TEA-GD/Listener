@@ -7,6 +7,7 @@ internal sealed class AgentConfig
     public string mail_token { get; set; } = "";
     public int mail_port { get; set; } = 58766;
     public string device_category { get; set; } = "legacy";
+    public bool endy_tls { get; set; }
     public string endy_token { get; set; } = "";
     public string agent_id { get; set; } = "";
     public string spool_dir { get; set; } = "";

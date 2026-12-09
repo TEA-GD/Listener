@@ -4,7 +4,9 @@ The `endy-agent` branch adds an optional Endy mode to the Watcher Agent.
 It keeps the existing local spool and acknowledges events by ID after
 the server stores them. When `endy_token` is configured, the agent connects
 over TLS and validates the receiver certificate using the OS trust store.
-An empty token selects the existing Listener collector protocol.
+Set `endy_tls` to `true` to use Endy TLS with a receiver configured for
+source-IP authorization. When both settings are absent, the agent uses
+the existing Listener collector protocol.
 
 ## Build or upgrade an endpoint
 
@@ -40,3 +42,22 @@ DNS name or IP in that certificate. Then use **Launch Agent** on Windows
 or `sudo systemctl restart watcher-agent` on Linux. New data should appear
 in Endy's `agent_events` table. Existing unsent records use the destination
 selected in the agent configuration.
+
+## Connect without a token
+
+On the Endy server, configure the receiver with `--agent-ips`, using a
+mapping from this endpoint's existing ID to the dedicated IPv4 address the
+server sees. On the endpoint, keep the configured ID, spool and device
+category, and set these destination properties:
+
+```json
+{
+  "collector_host": "endy.example.internal",
+  "collector_port": 7443,
+  "endy_tls": true
+}
+```
+
+Remove any existing `endy_token` property, keep the receiver certificate
+trusted on the endpoint, and restart the agent. See the
+[receiver's IP authorization instructions](https://github.com/TEA-GD/Endy_Fro/blob/add-endy-agent/ingestion/ENDY-AGENT.md#token-free-mode-on-a-trusted-lan-or-vpn).

@@ -409,7 +409,8 @@ internal static class Program
             await tcp.ConnectAsync(cfg.collector_host, cfg.collector_port, connectTimeout.Token);
         }
         using var network = tcp.GetStream();
-        using var tls = cfg.endy_token.Length == 0 ? null : new SslStream(network, leaveInnerStreamOpen: true);
+        bool useEndyTls = cfg.endy_tls || cfg.endy_token.Length != 0;
+        using var tls = useEndyTls ? new SslStream(network, leaveInnerStreamOpen: true) : null;
         if (tls is not null)
         {
             using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -427,17 +428,22 @@ internal static class Program
             if (body.Length > 30000) throw new IOException($"Oversized event, retained: {path}");
             using var payload = JsonDocument.Parse(body);
             id = payload.RootElement.GetProperty("EVENT_ID").GetString()!;
-            byte[] json = negotiate && tls is not null
-                ? JsonSerializer.SerializeToUtf8Bytes(new
-                  {
-                      @event = payload.RootElement,
-                      request_pipeline = true,
-                      endy_agent = cfg.agent_id,
-                      endy_token = cfg.endy_token
-                  })
-                : negotiate
-                ? JsonSerializer.SerializeToUtf8Bytes(new { @event = payload.RootElement, request_pipeline = true })
-                : JsonSerializer.SerializeToUtf8Bytes(new { @event = payload.RootElement });
+            object envelope;
+            if (!negotiate)
+                envelope = new { @event = payload.RootElement };
+            else if (!useEndyTls)
+                envelope = new { @event = payload.RootElement, request_pipeline = true };
+            else if (cfg.endy_token.Length == 0)
+                envelope = new { @event = payload.RootElement, request_pipeline = true, endy_agent = cfg.agent_id };
+            else
+                envelope = new
+                {
+                    @event = payload.RootElement,
+                    request_pipeline = true,
+                    endy_agent = cfg.agent_id,
+                    endy_token = cfg.endy_token
+                };
+            byte[] json = JsonSerializer.SerializeToUtf8Bytes(envelope);
             if (json.Length + 1 > 32768) throw new IOException("Envelope too large; event retained");
             byte[] line = new byte[json.Length + 1];
             json.CopyTo(line, 0);
