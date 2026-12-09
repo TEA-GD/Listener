@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -408,7 +409,16 @@ internal static class Program
             await tcp.ConnectAsync(cfg.collector_host, cfg.collector_port, connectTimeout.Token);
         }
         using var network = tcp.GetStream();
-        using var reader = new StreamReader(network, Encoding.ASCII, false, 1024, leaveOpen: true);
+        using var tls = cfg.endy_token.Length == 0 ? null : new SslStream(network, leaveInnerStreamOpen: true);
+        if (tls is not null)
+        {
+            using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(8));
+            await tls.AuthenticateAsClientAsync(
+                new SslClientAuthenticationOptions { TargetHost = cfg.collector_host }, handshakeTimeout.Token);
+        }
+        Stream transport = tls is null ? network : tls;
+        using var reader = new StreamReader(transport, Encoding.ASCII, false, 1024, leaveOpen: true);
         int sent = 0, index = 0, window = 1;
         var pending = files.Take(CollectorSettings.SendBatchSize).ToArray();
         byte[] Encode(string path, bool negotiate, out string id)
@@ -417,7 +427,15 @@ internal static class Program
             if (body.Length > 30000) throw new IOException($"Oversized event, retained: {path}");
             using var payload = JsonDocument.Parse(body);
             id = payload.RootElement.GetProperty("EVENT_ID").GetString()!;
-            byte[] json = negotiate
+            byte[] json = negotiate && tls is not null
+                ? JsonSerializer.SerializeToUtf8Bytes(new
+                  {
+                      @event = payload.RootElement,
+                      request_pipeline = true,
+                      endy_agent = cfg.agent_id,
+                      endy_token = cfg.endy_token
+                  })
+                : negotiate
                 ? JsonSerializer.SerializeToUtf8Bytes(new { @event = payload.RootElement, request_pipeline = true })
                 : JsonSerializer.SerializeToUtf8Bytes(new { @event = payload.RootElement });
             if (json.Length + 1 > 32768) throw new IOException("Envelope too large; event retained");
@@ -445,7 +463,7 @@ internal static class Program
             using (var writeTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
             {
                 writeTimeout.CancelAfter(TimeSpan.FromSeconds(10));
-                foreach (var item in group) await network.WriteAsync(item.Body, writeTimeout.Token);
+                foreach (var item in group) await transport.WriteAsync(item.Body, writeTimeout.Token);
             }
             foreach (var item in group)
             {

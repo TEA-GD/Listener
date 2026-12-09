@@ -131,3 +131,5 @@ and UDP remain Unknown. The estimate is retained while that socket stays observe
 Update the Collector first so these fields are retained. Existing queued reports are
 unchanged. See [independent connection analysis](../Listener_ConnectionAnalyzer/README.md)
 for limitations, upgrade order and the GUI's new Incoming/Outgoing/Unknown views.
+
+For PostgreSQL collection in Endy, see [Endy mode](ENDY.md).
